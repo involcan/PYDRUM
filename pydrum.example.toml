@@ -1,0 +1,42 @@
+# Example pyDrum configuration:  pydrum -c pydrum.example.toml
+# Each key matches a command-line option (the command line takes precedence),
+# e.g.  pydrum -c pydrum.example.toml -S GE.STU..HHZ
+
+# --- Data source --------------------------------------------------------------
+# Public SeedLink server of GEOFON (GFZ Potsdam), an EIDA node.
+# Open access, no registration needed: https://geofon.gfz.de/waveform/seedlink.php
+server  = "geofon.gfz.de:18000"
+stream  = "GE.RUE..HHZ"          # Ruedersdorf (Germany), STS-2, 100 Hz
+area    = "GEOFON – Ruedersdorf"
+
+# Alternative: EarthScope (formerly IRIS) public SeedLink server.
+# Usage policy: at most 5 concurrent connections per client.
+# https://docs.earthscope.org/service/seedlink
+# server  = "rtserve.earthscope.org:18000"
+# stream  = "IU.ANMO.00.BHZ"     # Albuquerque (USA), 40 Hz
+# area    = "EarthScope – Albuquerque"
+# filter  = "bp:0.5:5"           # 5–20 Hz is not possible at 40 Hz (Nyquist = 20 Hz)
+# lat = 34.9459
+# lon = -106.4572
+
+# --- Helicorder -----------------------------------------------------------------
+rows    = 48                     # X: number of traces
+minutes = 30                     # Y: minutes per trace
+scale   = 1e-3                   # signal units -> trace spacing (tune for the station)
+clip    = 1.5                    # clip in multiples of the spacing (0 = none)
+filter  = "bp:5:20"              # bp:f1:f2, hp:f, lp:f, or "none"
+colors  = "#000000,#c62828,#1565c0,#2e7d32"
+
+# --- Map ------------------------------------------------------------------------
+lat = 52.4759
+lon = 13.7800
+# fdsn = "GFZ"                   # alternative to lat/lon: look up the coordinates
+map_zoom = 7
+
+# --- UDP synchronization --------------------------------------------------------
+udp_port  = 18555
+broadcast = "auto"               # or e.g. "192.168.1.255" (several, comma separated),
+                                 # or "none" to neither send nor receive sync messages
+group     = "seismic-room"
+sync_interval = 2                # s between retransmissions while zoom is open
+close_repeat  = 10               # s of close-message retransmission

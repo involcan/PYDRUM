@@ -1,0 +1,155 @@
+"""Small tile map (OpenStreetMap) showing the station position.
+
+Tiles are downloaded asynchronously and cached on disk
+(~/.cache/pydrum/tiles). Without network access the map shows only the
+coordinates. The mouse wheel changes the zoom level.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QUrl
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PySide6.QtWidgets import QWidget
+
+TILE = 256
+USER_AGENT = b"pyDrum/0.1 (seismic helicorder)"
+
+
+def lonlat_to_tile(lon: float, lat: float, z: int) -> tuple[float, float]:
+    n = 2 ** z
+    lat = max(min(lat, 85.0511), -85.0511)
+    x = (lon + 180.0) / 360.0 * n
+    y = (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n
+    return x, y
+
+
+class StationMap(QWidget):
+    def __init__(self, tile_url: str, zoom: int = 8, label: str = "", parent=None):
+        super().__init__(parent)
+        self.tile_url = tile_url
+        self.zoom = max(1, min(zoom, 17))
+        self.label = label
+        self.lat: float | None = None
+        self.lon: float | None = None
+        self._tiles: dict[tuple[int, int, int], QPixmap] = {}
+        self._pending: set[tuple[int, int, int]] = set()
+        self._failed: set[tuple[int, int, int]] = set()
+        self._cache = Path.home() / ".cache" / "pydrum" / "tiles" / \
+            hashlib.md5(tile_url.encode()).hexdigest()[:10]
+        self._nam = QNetworkAccessManager(self)
+        self.setMinimumSize(160, 110)
+        self.setToolTip("Station position (mouse wheel: zoom)")
+
+    def set_position(self, lat: float, lon: float) -> None:
+        self.lat, self.lon = lat, lon
+        self.update()
+
+    # ----------------------------------------------------------------- tile
+    def _tile(self, z: int, x: int, y: int) -> QPixmap | None:
+        key = (z, x, y)
+        if key in self._tiles:
+            return self._tiles[key]
+        path = self._cache / str(z) / str(x) / f"{y}.png"
+        if path.exists():
+            pm = QPixmap(str(path))
+            if not pm.isNull():
+                self._tiles[key] = pm
+                return pm
+        if key not in self._pending and key not in self._failed:
+            self._pending.add(key)
+            url = self.tile_url.format(z=z, x=x, y=y)
+            req = QNetworkRequest(QUrl(url))
+            req.setRawHeader(b"User-Agent", USER_AGENT)
+            reply = self._nam.get(req)
+            reply.finished.connect(lambda r=reply, k=key, p=path: self._done(r, k, p))
+        return None
+
+    def _done(self, reply: QNetworkReply, key, path: Path) -> None:
+        self._pending.discard(key)
+        if reply.error() == QNetworkReply.NetworkError.NoError:
+            data = bytes(reply.readAll())
+            pm = QPixmap()
+            if pm.loadFromData(data):
+                self._tiles[key] = pm
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                except OSError:
+                    pass
+                self.update()
+        else:
+            self._failed.add(key)
+            self.update()
+        reply.deleteLater()
+
+    # -------------------------------------------------------------- drawing
+    def wheelEvent(self, ev) -> None:
+        step = 1 if ev.angleDelta().y() > 0 else -1
+        self.zoom = max(2, min(self.zoom + step, 17))
+        self.update()
+
+    def paintEvent(self, ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        p.fillRect(self.rect(), QColor("#dfe6ec"))
+        if self.lat is None:
+            p.setPen(QColor("#555"))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "coordinates\nnot available")
+            p.end()
+            return
+        z = self.zoom
+        cx, cy = lonlat_to_tile(self.lon, self.lat, z)
+        ox, oy = w / 2 - cx * TILE, h / 2 - cy * TILE   # pixel offset of tile (0,0)
+        n = 2 ** z
+        missing = False
+        for ty in range(int(math.floor(cy - h / 2 / TILE)), int(math.floor(cy + h / 2 / TILE)) + 1):
+            if ty < 0 or ty >= n:
+                continue
+            for tx in range(int(math.floor(cx - w / 2 / TILE)), int(math.floor(cx + w / 2 / TILE)) + 1):
+                pm = self._tile(z, tx % n, ty)
+                if pm is not None:
+                    p.drawPixmap(QPointF(ox + tx * TILE, oy + ty * TILE), pm)
+                else:
+                    missing = True
+        if missing and self._failed and not self._tiles:
+            p.setPen(QColor("#777"))
+            p.drawText(QRectF(4, 4, w - 8, 16), Qt.AlignmentFlag.AlignLeft, "map offline")
+        # station: red triangle
+        s = 9
+        tri = QPolygonF([QPointF(w / 2, h / 2 - s), QPointF(w / 2 - s * 0.9, h / 2 + s * 0.6),
+                         QPointF(w / 2 + s * 0.9, h / 2 + s * 0.6)])
+        p.setPen(QPen(QColor("black"), 1.2))
+        p.setBrush(QColor("#e53935"))
+        p.drawPolygon(tri)
+        f = QFont()
+        f.setBold(True)
+        f.setPointSize(9)
+        p.setFont(f)
+        txt = self.label
+        tr = QRectF(w / 2 + 10, h / 2 - 9, 120, 18)
+        p.setPen(QColor("white"))
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            p.drawText(tr.translated(dx, dy), Qt.AlignmentFlag.AlignLeft, txt)
+        p.setPen(QColor("black"))
+        p.drawText(tr, Qt.AlignmentFlag.AlignLeft, txt)
+        # coordinates + attribution
+        f.setBold(False)
+        f.setPointSize(7)
+        p.setFont(f)
+        p.fillRect(QRectF(0, h - 13, w, 13), QColor(255, 255, 255, 190))
+        p.setPen(QColor("#333"))
+        p.drawText(QRectF(3, h - 13, w - 6, 13), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   f"{self.lat:.4f}, {self.lon:.4f}")
+        if "openstreetmap" in self.tile_url:
+            p.drawText(QRectF(3, h - 13, w - 6, 13),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "© OpenStreetMap")
+        p.setPen(QPen(QColor("#888"), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        p.end()

@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pydrum"
+version = "0.1.0"
+description = "Interactive real-time seismic helicorder (SeedLink) with UDP-synchronized zoom"
+requires-python = ">=3.11"
+dependencies = ["obspy>=1.4", "numpy", "scipy", "pyqtgraph>=0.13", "PySide6>=6.5"]
+
+[project.scripts]
+pydrum = "pydrum.app:main"
+
+[tool.setuptools]
+packages = ["pydrum"]
