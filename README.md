@@ -28,6 +28,7 @@ after the `scheli` module of SeisComP.
 - [Amplitude scale and filtering](#amplitude-scale-and-filtering)
 - [Station map](#station-map)
 - [Testing without a seismic network](#testing-without-a-seismic-network)
+- [Finding stations](#finding-stations)
 - [Troubleshooting](#troubleshooting)
 - [Project structure](#project-structure)
 
@@ -50,17 +51,17 @@ after the `scheli` module of SeisComP.
   seismogram and spectrogram.
 - **Nested zoom.** Two more clicks inside the zoom window narrow the interval further;
   **◀ Back** returns to the previous level.
-- **Real-time filter.** Band-pass, high-pass or low-pass Butterworth filter, chosen from
-  the header panel. Applying a filter re-filters the whole drum immediately, because the
-  raw data are kept in memory.
+- **Real-time filter.** Band-pass, high-pass or low-pass Butterworth filter, set at
+  startup (`--filter`) and applied to the incoming data in streaming.
 - **Network synchronization** over UDP broadcast. Opening, nested zoom and back, mode
   changes and closing are replicated on every pyDrum in the same group. The protocol is
   state-based and keeps working when packets are lost (see
   [Synchronization](#synchronization-between-instances)).
-- **Header.** Channel and area names in large type, UTC clock, data status and latency,
-  synchronization status, and an OpenStreetMap **mini-map** with the station position.
-- **Resizable windows.** Content adapts to the window size. On narrow windows the map is
-  hidden, the filter panel moves to a second row and long texts are shortened with "…".
+- **Compact header.** Only the channel name, in a font that scales with the window, with
+  the connection status and data latency right below it. An OpenStreetMap **mini-map**
+  with the station is shown on the left only when the coordinates are given.
+- **Resizable windows.** Content adapts to the window size, down to very small windows:
+  the map shrinks with the window and is hidden when there is not enough room.
 
 | Zoom window: seismogram | Zoom window: spectrogram |
 |---|---|
@@ -141,13 +142,11 @@ pydrum -c room.toml -S IV.CPV..EHZ &
 |---|---|
 | Left click, then left click | open the zoom window on the selected interval (the two points can be on different rows) |
 | Right click / `Esc` | cancel the first click |
-| Filter panel → *Apply* (or Enter) | apply the selected filter to the whole drum |
-| Filter panel → *No filter* | show the raw signal |
 | Mouse wheel on the map | change the map zoom |
 
-The status line at the top right shows the connection state, the **latency** of the
-latest sample (green < 30 s, orange < 5 min, red otherwise) and the synchronization
-state (`transmitting`, `broadcasting close`, `receiving from <host>`, `listening`, `off`).
+The line below the channel name shows the connection state and the **latency** of the
+latest sample (green < 30 s, orange < 5 min, red otherwise). The area name (`--area`) is
+shown in the window title. The synchronization state is written to the log (`-v`).
 
 ### Zoom window
 
@@ -254,7 +253,7 @@ room with many channels, a local SeedLink server (e.g. SeisComP `seedlink`) is b
 | `-Y`, `--minutes M` | 60 | length of each trace in minutes |
 | `--scale F` | 1e-4 | amplitude factor: signal units → trace spacing |
 | `--clip C` | 1.5 | clip in multiples of the trace spacing (0 = no clipping) |
-| `--filter SPEC` | `bp:5:20` | initial filter: `bp:f1:f2`, `hp:f`, `lp:f`, `none` |
+| `--filter SPEC` | `bp:5:20` | filter: `bp:f1:f2`, `hp:f`, `lp:f`, `none` |
 | `--colors LIST` | black, red, blue, green | alternating trace colors |
 | `--grid-minutes M` | auto | spacing of the vertical grid lines |
 
@@ -262,7 +261,7 @@ room with many channels, a local SeedLink server (e.g. SeisComP `seedlink`) is b
 
 | Option | Default | Description |
 |---|---|---|
-| `--area TEXT` | | area name shown in the header |
+| `--area TEXT` | | area name shown in the window title |
 | `--lat`, `--lon` | | station coordinates for the map |
 | `--fdsn SERVICE` | | FDSN service (name or URL) to look up the coordinates |
 | `--map-zoom Z` | 8 | initial map zoom level |
@@ -362,17 +361,16 @@ state between packets. The default is a **5–20 Hz band-pass**. The available f
 | `lp:f` | low-pass below f Hz |
 | `none` | no filter |
 
-Changing the filter from the panel re-filters all the data in the drum. If a band
-exceeds the Nyquist frequency of the channel, the GUI rejects it with a warning. A
-startup filter that cannot be applied is disabled and the reason is logged.
+The filter is fixed for the whole session. A filter that cannot be applied to the
+channel (e.g. a band above its Nyquist frequency) is disabled and the reason is logged.
 
 ---
 
 ## Station map
 
-The map in the top-left corner shows the station on OpenStreetMap tiles. Coordinates
-come from `--lat/--lon` or from an FDSN station service (`--fdsn INGV`, `--fdsn IRIS`,
-or a full URL). Tiles are cached in `~/.cache/pydrum/tiles`, so the map keeps working
+The map in the top-left corner shows the station on OpenStreetMap tiles. It appears only
+when the coordinates are given, with `--lat/--lon` or by looking them up from an FDSN
+station service (`--fdsn INGV`, `--fdsn IRIS`, or a full URL); `--no-map` hides it anyway. Tiles are cached in `~/.cache/pydrum/tiles`, so the map keeps working
 offline once the area has been viewed. Without network access and without cached tiles,
 the map shows only the station marker and its coordinates.
 
@@ -395,12 +393,41 @@ pydrum --demo -S XX.BBB..HHZ &
 
 **Fake SeedLink server.** `tools/fake_seedlink.py` serves one synthetic channel in real
 time (512-byte miniSEED records, one event every 5 minutes) and supports backfill with
-`TIME`. It tests the whole acquisition path:
+`TIME` and the `INFO` requests. It tests the whole acquisition path:
 
 ```bash
 python tools/fake_seedlink.py --port 18000 --stream XX.FAKE..HHZ
 pydrum -s localhost:18000 -S XX.FAKE..HHZ -X 16 -Y 15 --scale 5e-5
 ```
+
+---
+
+## Finding stations
+
+A SeedLink server lists its streams but not their coordinates.
+`tools/find_stations.py` asks the server for its streams (SeedLink `INFO STREAMS`), takes
+the coordinates of the server's networks from an FDSN station service, one network at a
+time (by default the EIDA routing service, which covers all EIDA nodes), computes the
+distances locally and lists the streams within a radius of a point, sorted by distance:
+
+```bash
+# vertical channels on GEOFON within 100 km of Mt. Etna
+python tools/find_stations.py --lat 37.75 --lon 15.0 --radius 100
+
+# all channels, also those in the area that the server does not provide
+python tools/find_stations.py --lat 28.27 --lon -16.64 --radius 50 --channel "*" --all
+
+# another server and metadata service, CSV output and ready-to-use pydrum commands
+python tools/find_stations.py -s rtserve.earthscope.org:18000 --fdsn EARTHSCOPE \
+    --lat 34.95 --lon -106.46 --radius 300 --csv streams.csv --pydrum
+```
+
+For each stream the table shows distance, azimuth, coordinates, elevation, sampling rate,
+time of the last sample on the server, and status (`live` if the last sample is more
+recent than `--max-age` minutes, default 60). `--fdsn` accepts `eida-routing`,
+`iris-federator`, an ObsPy service name (`GFZ`, `INGV`, `IGN`, `RESIF`, `ODC`,
+`EARTHSCOPE`, …) or a base URL. If the server does not answer `INFO STREAMS`, the script
+falls back to the station list and cannot show the last-data time.
 
 ---
 
@@ -427,10 +454,11 @@ pydrum/
 ├── README.md
 ├── docs/                  screenshots
 ├── tools/
-│   └── fake_seedlink.py   minimal SeedLink server for testing
+│   ├── fake_seedlink.py   minimal SeedLink server for testing
+│   └── find_stations.py   list the streams of a server within a radius
 └── pydrum/
     ├── __main__.py        entry point (python -m pydrum)
-    ├── app.py             main window, update loop, filter panel, sync handling
+    ├── app.py             main window, compact header, update loop, sync handling
     ├── helicorder.py      drum widget (pyqtgraph), time axes, two-click selection
     ├── zoom.py            zoom window: seismogram / spectrogram, nested zoom
     ├── buffer.py          time-aligned circular buffer, min/max envelope, streaming filter

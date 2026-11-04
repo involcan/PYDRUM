@@ -42,7 +42,7 @@ class StationMap(QWidget):
         self._cache = Path.home() / ".cache" / "pydrum" / "tiles" / \
             hashlib.md5(tile_url.encode()).hexdigest()[:10]
         self._nam = QNetworkAccessManager(self)
-        self.setMinimumSize(160, 110)
+        self.setMinimumSize(60, 40)
         self.setToolTip("Station position (mouse wheel: zoom)")
 
     def set_position(self, lat: float, lon: float) -> None:
@@ -119,7 +119,10 @@ class StationMap(QWidget):
                     missing = True
         if missing and self._failed and not self._tiles:
             p.setPen(QColor("#777"))
-            p.drawText(QRectF(4, 4, w - 8, 16), Qt.AlignmentFlag.AlignLeft, "map offline")
+            fo = QFont()
+            fo.setPointSize(7 if w < 160 else 9)
+            p.setFont(fo)
+            p.drawText(QRectF(4, 2, w - 8, 14), Qt.AlignmentFlag.AlignLeft, "map offline")
         # station: red triangle
         s = 9
         tri = QPolygonF([QPointF(w / 2, h / 2 - s), QPointF(w / 2 - s * 0.9, h / 2 + s * 0.6),
@@ -144,11 +147,14 @@ class StationMap(QWidget):
         p.setFont(f)
         p.fillRect(QRectF(0, h - 13, w, 13), QColor(255, 255, 255, 190))
         p.setPen(QColor("#333"))
-        p.drawText(QRectF(3, h - 13, w - 6, 13), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                   f"{self.lat:.4f}, {self.lon:.4f}")
-        if "openstreetmap" in self.tile_url:
-            p.drawText(QRectF(3, h - 13, w - 6, 13),
-                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "© OpenStreetMap")
+        bar = QRectF(3, h - 13, w - 6, 13)
+        osm = "openstreetmap" in self.tile_url
+        if w >= 200 or not osm:          # small map: attribution only, no coordinates
+            p.drawText(bar, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       f"{self.lat:.4f}, {self.lon:.4f}")
+        if osm:
+            p.drawText(bar, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                       "© OpenStreetMap" if w >= 120 else "© OSM")
         p.setPen(QPen(QColor("#888"), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(self.rect().adjusted(0, 0, -1, -1))

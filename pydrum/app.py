@@ -10,15 +10,14 @@ import time
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QGridLayout,
-                               QGroupBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-                               QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMainWindow, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
 from . import __version__
 from .buffer import DrumBuffer, StreamFilter
 from .config import parse_args
-from .helicorder import HelicorderWidget, utc
+from .helicorder import HelicorderWidget
 from .mapwidget import StationMap
 from .widgets import ElidedLabel
 from .sources import DemoSource, SeedLinkSource
@@ -61,50 +60,27 @@ class MainWindow(QMainWindow):
             self.source = SeedLinkSource(sid, args.server, backfill)
 
         # ---------------------------------------------------------------- header
+        # Compact header: optional map on the left, channel name (font fitted to the
+        # window) and, right below it, connection status and latency.
         header = QHBoxLayout()
-        header.setContentsMargins(8, 6, 8, 2)
+        header.setContentsMargins(8, 4, 8, 4)
+        header.setSpacing(10)
         self.map = None
-        if not args.no_map:
+        has_coords = args.lat is not None and args.lon is not None
+        if not args.no_map and (has_coords or args.fdsn):
             self.map = StationMap(args.tile_url, args.map_zoom, sid.sta)
-            self.map.setFixedSize(230, 150)
-            header.addWidget(self.map)
+            self.map.setVisible(False)          # shown once coordinates are known
+            header.addWidget(self.map, 0, Qt.AlignmentFlag.AlignTop)
         titles = QVBoxLayout()
-        self.lbl_channel = ElidedLabel(sid.seed_id)
-        f = QFont()
-        f.setPointSize(26)
-        f.setBold(True)
-        self.lbl_channel.setFont(f)
-        self.lbl_area = ElidedLabel(args.area)
-        f2 = QFont()
-        f2.setPointSize(18)
-        self.lbl_area.setFont(f2)
-        self.lbl_area.setStyleSheet("color:#1a3c6e")
-        self.lbl_info = ElidedLabel()
-        self.lbl_info.setStyleSheet("color:#555")
-        titles.addStretch(1)
-        titles.addWidget(self.lbl_channel)
-        titles.addWidget(self.lbl_area)
-        titles.addWidget(self.lbl_info)
-        titles.addStretch(1)
-        header.addSpacing(12)
-        header.addLayout(titles, 1)
-        self.filter_box = self._build_filter_panel()
-        header.addWidget(self.filter_box)
-        self._filter_index = header.indexOf(self.filter_box)
-        header.addSpacing(12)
-        self.lbl_clock = ElidedLabel()
-        f3 = QFont("DejaVu Sans Mono")
-        f3.setPointSize(16)
-        self.lbl_clock.setFont(f3)
-        self.lbl_clock.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        titles.setSpacing(0)
+        self.lbl_channel = QLabel(sid.seed_id)
+        self.lbl_channel.setTextFormat(Qt.TextFormat.PlainText)
+        self.lbl_channel.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.lbl_status = ElidedLabel()
-        self.lbl_status.setAlignment(Qt.AlignmentFlag.AlignRight)
-        right = QVBoxLayout()
-        right.addStretch(1)
-        right.addWidget(self.lbl_clock)
-        right.addWidget(self.lbl_status)
-        right.addStretch(1)
-        header.addLayout(right, 0)
+        titles.addWidget(self.lbl_channel)
+        titles.addWidget(self.lbl_status)
+        titles.addStretch(1)
+        header.addLayout(titles, 1)
 
         # -------------------------------------------------------------- helicorder
         self.heli = HelicorderWidget(self.drum, args.scale, args.clip, args.color_list,
@@ -116,10 +92,6 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addLayout(header)
-        # second header row, used for the filter panel when the window is narrow
-        self.header, self.header2 = header, QHBoxLayout()
-        self.header2.setContentsMargins(8, 0, 8, 4)
-        lay.addLayout(self.header2)
         lay.addWidget(self.heli, 1)
         hint = ElidedLabel("  click two points: zoom  ·  right click / Esc: cancel selection")
         hint.setStyleSheet("color:#888; font-size:10px; padding:2px")
@@ -127,8 +99,9 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         QShortcut(QKeySequence("Escape"), self, activated=self.heli.cancel_pick)
 
-        self._update_info()
-        self._compact = False
+        if self.filter.active:
+            log.info("Filter: %s", self.filter.describe())
+        self._map_ready = False
 
         # ---------------------------------------------------------- coordinates
         self._coords: dict = {}
@@ -170,14 +143,11 @@ class MainWindow(QMainWindow):
                         log.warning("Filter %s not applicable at fs=%g Hz (%s): disabled",
                                     self.filter.spec, fs, err)
                         self.filter.set_spec("")
-                        self._set_filter_controls("")
-                        self._update_info()
                 try:
                     y = self.filter.process(t0, fs, x)
                 except ValueError as exc:      # e.g. band above Nyquist
                     log.error("Filter not applicable (%s): disabled", exc)
-                    self._set_filter_controls("")
-                    self.apply_filter("")
+                    self.filter.set_spec("")
                     y = x
                 self.drum.insert(t0, fs, x, now, filtered=y)
         except queue.Empty:
@@ -185,8 +155,6 @@ class MainWindow(QMainWindow):
         self.drum.advance_to(now)
         self.heli.refresh(now)
 
-        self.lbl_clock.setText(utc(now).strftime("%H:%M:%S UTC" if self._compact
-                                                 else "%Y-%m-%d  %H:%M:%S UTC"))
         status = self.source.status
         if self.drum.latest is not None:
             lat = now - self.drum.latest
@@ -194,18 +162,14 @@ class MainWindow(QMainWindow):
             color = "#2e7d32" if lat < 30 else ("#ef6c00" if lat < 300 else "#c62828")
         else:
             color = "#c62828"
-        if self.sync is not None:
-            status += " · " + self.sync.status_text()
-        elif self.args.no_sync:
-            status += " · sync: off"
-        else:
-            status += " · UDP sync not active"
         self.lbl_status.setText(status)
         self.lbl_status.setStyleSheet(f"color:{color}")
 
         if not self._coords_set and "coords" in self._coords and self.map is not None:
             self.map.set_position(*self._coords["coords"])
             self._coords_set = True
+            self._map_ready = True
+            self._fit_header()
 
     # ----------------------------------------------------------------- zoom
     def _fetch(self, t1: float, t2: float):
@@ -274,121 +238,39 @@ class MainWindow(QMainWindow):
     def _zoom_mode_changed(self, mode: str) -> None:
         self._publish()
 
-    # --------------------------------------------------------------- filter
-    FILTER_KINDS = [("No filter", ""), ("Band-pass", "bp"),
-                    ("High-pass", "hp"), ("Low-pass", "lp")]
-
-    def _build_filter_panel(self) -> QGroupBox:
-        box = QGroupBox("Real-time filter")
-        g = QGridLayout(box)
-        g.setContentsMargins(8, 4, 8, 6)
-        self.cmb_filter = QComboBox()
-        for label, _ in self.FILTER_KINDS:
-            self.cmb_filter.addItem(label)
-        self.sp_f1 = QDoubleSpinBox()
-        self.sp_f2 = QDoubleSpinBox()
-        for sp, v in ((self.sp_f1, 1.0), (self.sp_f2, 10.0)):
-            sp.setDecimals(3)
-            sp.setRange(0.001, 1000.0)
-            sp.setSingleStep(0.5)
-            sp.setSuffix(" Hz")
-            sp.setValue(v)
-            sp.setKeyboardTracking(False)
-            sp.lineEdit().returnPressed.connect(self._apply_from_controls)
-        self.lbl_f1, self.lbl_f2 = QLabel("f1"), QLabel("f2")
-        btn = QPushButton("Apply")
-        btn.clicked.connect(self._apply_from_controls)
-        self.cmb_filter.currentIndexChanged.connect(self._filter_kind_changed)
-        g.addWidget(self.cmb_filter, 0, 0, 1, 2)
-        g.addWidget(btn, 0, 2, 1, 2)
-        g.addWidget(self.lbl_f1, 1, 0)
-        g.addWidget(self.sp_f1, 1, 1)
-        g.addWidget(self.lbl_f2, 1, 2)
-        g.addWidget(self.sp_f2, 1, 3)
-        self._set_filter_controls(self.args.filter)
-        return box
-
-    def _set_filter_controls(self, spec: str) -> None:
-        p = spec.strip().lower().split(":") if spec else [""]
-        kinds = [k for _, k in self.FILTER_KINDS]
-        idx = kinds.index(p[0]) if p[0] in kinds else 0
-        self.cmb_filter.blockSignals(True)
-        self.cmb_filter.setCurrentIndex(idx)
-        self.cmb_filter.blockSignals(False)
-        try:
-            if p[0] == "bp" and len(p) == 3:
-                self.sp_f1.setValue(float(p[1]))
-                self.sp_f2.setValue(float(p[2]))
-            elif p[0] == "hp" and len(p) == 2:
-                self.sp_f1.setValue(float(p[1]))
-            elif p[0] == "lp" and len(p) == 2:
-                self.sp_f2.setValue(float(p[1]))
-        except ValueError:
-            pass
-        self._filter_kind_changed(apply=False)
-
-    def _filter_kind_changed(self, *_, apply: bool = True) -> None:
-        kind = self.FILTER_KINDS[self.cmb_filter.currentIndex()][1]
-        self.sp_f1.setEnabled(kind in ("bp", "hp"))
-        self.lbl_f1.setEnabled(kind in ("bp", "hp"))
-        self.sp_f2.setEnabled(kind in ("bp", "lp"))
-        self.lbl_f2.setEnabled(kind in ("bp", "lp"))
-        if apply and kind == "":
-            self.apply_filter("")
-
-    def _apply_from_controls(self) -> None:
-        kind = self.FILTER_KINDS[self.cmb_filter.currentIndex()][1]
-        f1, f2 = self.sp_f1.value(), self.sp_f2.value()
-        spec = {"": "", "bp": f"bp:{f1:g}:{f2:g}", "hp": f"hp:{f1:g}", "lp": f"lp:{f2:g}"}[kind]
-        self.apply_filter(spec)
-
-    def apply_filter(self, spec: str) -> None:
-        err = StreamFilter.validate(spec, self.drum.fs)
-        if err:
-            QMessageBox.warning(self, "Invalid filter", err)
-            return
-        if spec == self.filter.spec and spec:
-            return
-        t = time.perf_counter()
-        self.filter.set_spec(spec)
-        self.drum.refilter(self.filter)
-        log.info("Filter: %s (recomputed in %.2f s)", self.filter.describe(), time.perf_counter() - t)
-        self.heli.refresh(time.time())
-        self._update_info()
-        if self.zoom is not None:
-            self.zoom.reload()
-
     def _filter_desc(self) -> str:
         return self.filter.describe() if self.filter.active else ""
 
-    def _update_info(self) -> None:
-        a = self.args
-        src = "demo" if a.demo else f"SeedLink {a.server}"
-        self.lbl_info.setText(f"{src} · {a.rows} traces × {a.minutes:g} min · "
-                              f"scale {a.scale:g} · {self.filter.describe()}")
-
     # -------------------------------------------------------------- layout
-    MAP_MIN_WIDTH = 1000      # below this window width the map is hidden
-    COMPACT_WIDTH = 800       # below this width: filter panel on its own row, clock time only
+    def _fit_header(self) -> None:
+        """Scale the header to the window: channel font fitted to the free width
+        (and limited by the window height), map size proportional to the height."""
+        w, h = max(self.width(), 1), max(self.height(), 1)
+        avail = w - 16
+        if self.map is not None:
+            map_h = int(min(150, max(60, 0.16 * h)))
+            map_w = int(map_h * 1.5)
+            show = self._map_ready and w >= 3 * map_w
+            self.map.setFixedSize(map_w, map_h)
+            self.map.setVisible(show)
+            if show:
+                avail -= map_w + 10
+        f = QFont()
+        f.setBold(True)
+        f.setPixelSize(100)
+        ref = QFontMetrics(f).horizontalAdvance(self.lbl_channel.text()) or 1
+        px = int(100 * avail * 0.95 / ref)                 # fit the width
+        px = max(10, min(px, int(0.07 * h), 64))           # and the window height
+        f.setPixelSize(px)
+        self.lbl_channel.setFont(f)
+        self.lbl_channel.setFixedHeight(QFontMetrics(f).height())
+        fs = QFont()
+        fs.setPixelSize(max(10, min(14, int(px * 0.4))))
+        self.lbl_status.setFont(fs)
 
     def resizeEvent(self, ev) -> None:  # noqa: N802
         super().resizeEvent(ev)
-        w = self.width()
-        if self.map is not None:
-            self.map.setVisible(w >= self.MAP_MIN_WIDTH)
-        compact = w < self.COMPACT_WIDTH
-        if compact != self._compact:
-            self._compact = compact
-            if compact:
-                self.header.removeWidget(self.filter_box)
-                self.header2.addWidget(self.filter_box)
-                self.header2.addStretch(1)
-            else:
-                self.header2.removeWidget(self.filter_box)
-                while self.header2.count():      # drop the stretch
-                    self.header2.takeAt(0)
-                self.header.insertWidget(self._filter_index, self.filter_box)
-            self.tick()
+        self._fit_header()
 
     def closeEvent(self, ev) -> None:
         self.source.stop()

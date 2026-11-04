@@ -68,19 +68,19 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--clip", type=float, default=1.5,
                    help="amplitude clip in multiples of the trace spacing (0 = no clipping)")
     g.add_argument("--filter", default="bp:5:20",
-                   help="initial Butterworth filter: 'bp:5:20' (default), 'hp:0.5', 'lp:5', "
-                        "'none' for no filter; can be changed later from the GUI")
+                   help="Butterworth filter, fixed for the session: 'bp:5:20' (default), "
+                        "'hp:0.5', 'lp:5', or 'none' for no filter")
     g.add_argument("--colors", default="#000000,#c62828,#1565c0,#2e7d32",
                    help="alternating trace colors, comma separated")
     g.add_argument("--grid-minutes", type=float, default=0,
                    help="spacing of the vertical grid lines in minutes (0 = automatic)")
 
     g = p.add_argument_group("header and map")
-    g.add_argument("--area", default="", help="area name shown in the header (e.g. 'Tenerife')")
-    g.add_argument("--lat", type=float, help="station latitude")
+    g.add_argument("--area", default="", help="area name shown in the window title (e.g. 'Tenerife')")
+    g.add_argument("--lat", type=float, help="station latitude (the map is shown only when coordinates are given)")
     g.add_argument("--lon", type=float, help="station longitude")
     g.add_argument("--fdsn", default="",
-                   help="URL or name of an FDSN service used to look up the coordinates (e.g. 'INGV', 'IRIS')")
+                   help="URL or name of an FDSN service used to look up the coordinates for the map (e.g. 'INGV', 'IRIS')")
     g.add_argument("--map-zoom", type=int, default=8, help="initial map zoom level")
     g.add_argument("--tile-url", default="https://tile.openstreetmap.org/{z}/{x}/{y}.png",
                    help="map tile URL")

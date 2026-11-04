@@ -1,7 +1,7 @@
 """Minimal SeedLink server to test pyDrum without a real network.
 
 Serves a single synthetic channel in real time (512-byte miniSEED records).
-Supports HELLO, STATION, SELECT, DATA/TIME, END, BYE.
+Supports HELLO, STATION, SELECT, DATA/TIME, INFO, END, BYE.
 
     python tools/fake_seedlink.py --port 18000 --stream XX.FAKE..HHZ
     python -m pydrum -s localhost:18000 -S XX.FAKE..HHZ
@@ -37,6 +37,29 @@ def synth(t0, n):
     return x
 
 
+def info_packets(args):
+    """INFO STATIONS/STREAMS answer: XML split into 512-byte ASCII miniSEED records."""
+    net, sta, loc, cha = args.stream.split(".")
+    now = UTCDateTime()
+    fmt = "%Y/%m/%d %H:%M:%S.0000"
+    xml = (f'<?xml version="1.0"?><seedlink software="fake pyDrum test server">'
+           f'<station name="{sta}" network="{net}" description="fake station">'
+           f'<stream location="{loc}" seedname="{cha}" type="D" '
+           f'begin_time="{(now - args.max_backfill).strftime(fmt)}" '
+           f'end_time="{now.strftime(fmt)}"/></station></seedlink>').encode()
+    chunks = [xml[i:i + 400] for i in range(0, len(xml), 400)]
+    out = []
+    for k, c in enumerate(chunks):
+        tr = Trace(np.frombuffer(c, dtype="S1").copy(),
+                   header=dict(network=net, station=sta, location="", channel="LOG",
+                               starttime=now))
+        buf = io.BytesIO()
+        Stream([tr]).write(buf, format="MSEED", reclen=512, encoding="ASCII")
+        rec = buf.getvalue()[:512]
+        out.append(b"SLINFO" + (b" *" if k < len(chunks) - 1 else b"  ") + rec)
+    return out
+
+
 def serve(conn, args):
     net, sta, loc, cha = args.stream.split(".")
     begin = None
@@ -64,6 +87,9 @@ def serve(conn, args):
             p = cmd.split()[1].split(",")
             begin = UTCDateTime(*[int(float(v)) for v in p]).timestamp
             conn.sendall(b"OK\r\n")
+        elif up.startswith("INFO"):
+            for pkt in info_packets(args):
+                conn.sendall(pkt)
         elif up == "END":
             break
         elif up == "BYE":
