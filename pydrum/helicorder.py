@@ -99,6 +99,19 @@ class HelicorderWidget(pg.PlotWidget):
                          if self.minutes / s <= 12)
         bottom.setTickSpacing(major=major, minor=major / 5 if major >= 5 else major / 2)
         pi.showGrid(x=True, y=False, alpha=0.18)
+        # fixed right margin with a frame line, so the plot never touches the
+        # window edge whatever the window size
+        pi.showAxis("right")
+        right = pi.getAxis("right")
+        right.setStyle(showValues=False, tickLength=0)
+        right.setPen(pg.mkPen("#444"))
+        right.setWidth(1)
+        pi.showAxis("top")
+        top = pi.getAxis("top")
+        top.setStyle(showValues=False, tickLength=0)
+        top.setPen(pg.mkPen("#444"))
+        top.setHeight(1)
+        pi.setContentsMargins(0, 4, 12, 0)
 
         self.curves = []
         for r in range(drum.rows):

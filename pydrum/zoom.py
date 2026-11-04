@@ -83,6 +83,7 @@ class ZoomWindow(QWidget):
             pi.showGrid(x=True, y=True, alpha=0.2)
             pi.setMenuEnabled(False)
             pi.hideButtons()
+            pi.setContentsMargins(0, 4, 12, 0)   # keep a right margin
             pi.getViewBox().setMouseEnabled(False, False)
             for ax in ("left", "bottom"):
                 pi.getAxis(ax).setTickFont(font)
