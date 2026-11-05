@@ -188,12 +188,33 @@ class MainWindow(QMainWindow):
                                stack, self._fetch, mode, filter_desc=self._filter_desc)
         if geom is not None:
             self.zoom.setGeometry(geom)
+        else:
+            # new zoom window: place it exactly over this instance's window
+            self.zoom.setGeometry(self.geometry())
         self.zoom.closed.connect(self._zoom_closed)
         self.zoom.mode_changed.connect(self._zoom_mode_changed)
         self.zoom.view_changed.connect(self._zoom_view_changed)
         self.zoom.show()
         self.zoom.raise_()
+        if geom is None:
+            self._cover_later(self.zoom)
         self.heli.set_region(self.zoom.stack[-1])
+
+    def _cover_zoom(self, z, final: bool = False) -> None:
+        """Make the zoom window cover this instance's main window exactly."""
+        if z is not self.zoom or not self.isVisible():
+            return                      # closed, replaced, or main window hidden
+        g = self.geometry()
+        if z.geometry() != g:
+            if final:
+                log.warning("zoom window not placed exactly: wanted %s, got %s", g, z.geometry())
+            z.setGeometry(g)
+
+    def _cover_later(self, z) -> None:
+        """The window manager may move or resize a new window after it is mapped
+        (decorations, placement policy), so repeat the placement shortly after show()."""
+        for ms, final in ((50, False), (200, False), (500, True)):
+            QTimer.singleShot(ms, lambda z=z, final=final: self._cover_zoom(z, final))
 
     def _publish(self) -> None:
         if self.sync is None:
