@@ -230,8 +230,12 @@ class MainWindow(QMainWindow):
         self._fit_header()
         log.info("Stream %s from %s", sid.seed_id, "demo" if demo else server)
 
-    def _make_heli(self) -> None:
-        """Create the drum widget for self.drum (replacing the previous one)."""
+    def _make_heli(self, same_station: bool = False) -> None:
+        """Create the drum widget for self.drum (replacing the previous one).
+
+        same_station: the drum is only re-laid out (rows/minutes changed), so the
+        sensitivity and the STA/LTA trigger marks are kept; for a new station they
+        are dropped."""
         a = self.args
         old = self.heli
         self.heli = HelicorderWidget(self.drum, a.scale if self.panel is None
@@ -241,10 +245,11 @@ class MainWindow(QMainWindow):
         self.heli.set_band(*self._band())
         self.heli.selected.connect(self.open_local)
         if old is not None:
-            if old.calibrated:                       # keep what is already known
-                self.heli.set_sensitivity(old.sensitivity, old.units)
-            for t in old._trigger_times:
-                self.heli.add_trigger(t)
+            if same_station:
+                if old.calibrated:                   # keep what is already known
+                    self.heli.set_sensitivity(old.sensitivity, old.units)
+                for t in old._trigger_times:
+                    self.heli.add_trigger(t)
             self.drum_area.removeWidget(old)
             old.deleteLater()
         if self.zoom is not None:
@@ -275,7 +280,7 @@ class MainWindow(QMainWindow):
                 new.data[a0:a1] = old.data[a0 - i0:a1 - i0]
             new.latest = old.latest
         self.drum = new
-        self._make_heli()
+        self._make_heli(same_station=True)
         if self.zoom is not None:
             self.zoom.reload()
         # a longer drum needs older data: ask the server again for the whole span

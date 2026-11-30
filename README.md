@@ -216,6 +216,8 @@ synchronization state is written to the log (`-v`).
 | Right click | cancel the first click |
 | **Close** / `Esc` | close the window |
 
+The time axis shows absolute UTC time (HH:MM:SS, with tenths or hundredths of a
+second in short windows, and the day when it changes); the date is written below it.
 The header shows the interval (UTC), its length and the zoom level. The second row shows
 the peak amplitude, the sampling rate and the active filter. The seismogram is
 normalized to its peak. If the interval reaches the present, the window keeps updating
@@ -499,7 +501,8 @@ the boxes of the panel).
 - While the alarm is enabled, a **bell** is shown at the top right: grey when armed, red
   and blinking while STA/LTA is above the threshold. Its tooltip shows the STA/LTA
   parameters and the time of the last alarm.
-- An alarm marks the drum with a red triangle at the trigger time, and the status line
+- An alarm marks the drum with a red triangle at the trigger time (the marks are cleared
+  when another station is selected), and the status line
   shows `ALARM hh:mm:ss` for one minute. Two trigger marks are at least 5 s apart.
 - Past data received at startup are only used to warm up the LTA: they never sound an
   alarm. After a gap or a change of parameters the LTA is warmed up again.

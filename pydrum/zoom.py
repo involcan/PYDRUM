@@ -6,6 +6,8 @@ stack and the "Back" button returns to the previous level.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
@@ -19,6 +21,64 @@ from .widgets import ElidedLabel
 
 TRACE, SPEC = "trace", "spectrogram"
 MIN_SPAN = 0.2       # minimum zoom span, in seconds
+
+# tick spacings (s) for the absolute time axis
+_TICK_STEPS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600,
+               900, 1200, 1800, 3600, 7200, 10800, 21600, 43200, 86400)
+
+
+class UtcTimeAxis(pg.AxisItem):
+    """Bottom axis showing absolute UTC time.
+
+    The plot keeps x in seconds from `t1` (large epoch values would lose precision
+    in the drawing); the axis adds `t1` back, places the ticks on round times
+    and writes them as HH:MM[:SS[.ff]], with the date where it changes.
+    """
+
+    def __init__(self, **kw):
+        super().__init__("bottom", **kw)
+        self.t1 = 0.0
+
+    def set_origin(self, t1: float) -> None:
+        self.t1 = t1
+        self.picture = None
+        self.update()
+
+    def tickValues(self, minVal, maxVal, size):  # noqa: N802
+        span = maxVal - minVal
+        if span <= 0:
+            return []
+        target = max(2, int(size / 110))                 # about one label every 110 px
+        step = next((s for s in _TICK_STEPS if span / s <= target), _TICK_STEPS[-1])
+        minor = next((s for s in reversed(_TICK_STEPS) if s < step and step / s in (2, 4, 5, 6)),
+                     step / 5)
+        out = []
+        for st in (step, minor):
+            a = math.ceil((self.t1 + minVal) / st - 1e-9) * st
+            vals, t = [], a
+            while t <= self.t1 + maxVal + 1e-9 and len(vals) < 500:
+                vals.append(t - self.t1)
+                t = round((t + st) / st) * st if st >= 1 else t + st
+            out.append((st, vals))
+        self._step = step
+        return out
+
+    def tickStrings(self, values, scale, spacing):  # noqa: N802
+        step = getattr(self, "_step", spacing)
+        if spacing != step:
+            return ["" for _ in values]
+        fmt = "%H:%M" if step >= 60 else "%H:%M:%S"
+        out, prev_day = [], None
+        for v in values:
+            d = utc(self.t1 + v)
+            text = d.strftime(fmt)
+            if step < 1:
+                text += f".{d.microsecond // 10000:02d}" if step < 0.1 else f".{d.microsecond // 100000}"
+            if prev_day is not None and d.date() != prev_day:
+                text = d.strftime("%d ") + text           # day changes inside the window
+            prev_day = d.date()
+            out.append(text)
+        return out
 
 
 class ZoomWindow(QWidget):
@@ -71,9 +131,10 @@ class ZoomWindow(QWidget):
 
         font = QFont("DejaVu Sans Mono")
         font.setPointSize(9)
-        self.trace_plot = pg.PlotWidget(background="w")
+        self.trace_axis, self.spec_axis = UtcTimeAxis(), UtcTimeAxis()
+        self.trace_plot = pg.PlotWidget(background="w", axisItems={"bottom": self.trace_axis})
         self.trace_curve = self.trace_plot.plot(pen=pg.mkPen("#0d47a1", width=1), connect="finite")
-        self.spec_plot = pg.PlotWidget(background="w")
+        self.spec_plot = pg.PlotWidget(background="w", axisItems={"bottom": self.spec_axis})
         self.spec_img = pg.ImageItem(axisOrder="row-major")
         self.spec_img.setColorMap(pg.colormap.get("viridis"))
         self.spec_plot.addItem(self.spec_img)
@@ -134,7 +195,9 @@ class ZoomWindow(QWidget):
         self.setWindowTitle(f"pyDrum zoom – {self.title} – {utc(t1):%Y-%m-%d %H:%M:%S}")
         self.btn_back.setEnabled(level > 1)
         for pw in (self.trace_plot, self.spec_plot):
-            pw.getPlotItem().setLabel("bottom", f"seconds from {utc(t1):%H:%M:%S.%f}"[:-3] + " UTC")
+            pw.getPlotItem().setLabel("bottom", f"UTC  {utc(t1):%Y-%m-%d}")
+        for ax in (self.trace_axis, self.spec_axis):
+            ax.set_origin(t1)
         self._complete = False
         self.reload()
         self._timer.start(2000)
