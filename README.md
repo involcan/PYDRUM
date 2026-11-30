@@ -168,21 +168,36 @@ configuration file are used as initial values of the panel.
 
 ![Interactive mode](docs/interactive.png)
 
+The panel has three rows (in narrow windows each row wraps onto more lines):
+
+**1. Server and channel**
+
 | Control | Effect |
 |---|---|
-| **Server** | SeedLink server, from `servers.txt` (or `--servers FILE`, one `host:port` per line). **+** adds a server by hand (`host:port`, port 18000 by default); it is remembered in `~/.config/pydrum/servers.txt` and offered in the next sessions. An address can also be typed in the box (this session only). `demo` gives synthetic data. Choosing a server loads its stream list (↻ reloads it) |
+| **Server** | SeedLink server, from `servers.txt` (or `--servers FILE`, one `host:port` per line). An address can also be typed in the box (this session only). `demo` gives synthetic data. Choosing a server loads its stream list |
+| **↻** | reload the stream list of the server |
+| **+** | add a server by hand (`host:port`, port 18000 by default); it is remembered in `~/.config/pydrum/servers.txt` and offered in the next sessions |
 | **NET / STA / LOC / CHA** | the channel, from the streams offered by the server (each list depends on the previous one; values can also be typed) |
-| **Connect** | start the drum on the selected channel; another channel can be chosen at any time |
+| **Connect** | start the drum on the selected channel; another channel can be chosen at any time (the STA/LTA marks of the previous station are cleared) |
+
+**2. Display**
+
+| Control | Effect |
+|---|---|
 | **Filter Hz** | lower and upper corner frequency; `-1` = not set. Both `-1`: no filter; lower `-1`: low-pass; upper `-1`: high-pass; both set: band-pass |
 | **Scale** | µm/s per cm (default 20) |
-| **Rows × min** | number of rows and minutes per row (integers). The data already received are kept; a longer drum asks the server again for the older data |
 | **Spectrogram** | spectrogram rows instead of seismograms |
 | **Clip** | keep each seismogram inside its row |
-| **Sync** | send and receive the zoom commands of the other pyDrum instances (UDP broadcast); off = this instance works on its own |
-| **Alarm**, **STA s**, **LTA s**, **STA/LTA** | STA/LTA alarm on/off, window lengths and threshold; `now` shows the current STA/LTA value |
 
-Changes to filter, scale, mode, clipping and alarm apply immediately. The ⚙ button at the
-top right hides the panel. In narrow windows the panel wraps onto more lines.
+**3. Drum size, synchronization and alarm**
+
+| Control | Effect |
+|---|---|
+| **Rows × min** | number of rows and minutes per row (integers). The data already received are kept; a longer drum asks the server again for the older data |
+| **Sync** | send and receive the zoom commands of the other pyDrum instances (UDP broadcast). Off by default: this instance works on its own |
+| **Alarm**, **STA s**, **LTA s**, **STA/LTA** | STA/LTA alarm on/off, window lengths and threshold (pre-filled with the defaults 1 s, 30 s, 3); `now` shows the current STA/LTA value |
+
+All changes apply immediately. The ⚙ button at the top right hides the panel.
 
 The server list shipped with pyDrum is `pydrum/servers.txt`; the servers added with **+**
 are in `~/.config/pydrum/servers.txt` (delete a line there to forget a server). In both
@@ -198,13 +213,17 @@ files lines starting with `#` are ignored, and a missing port means 18000.
 |---|---|
 | Left click, then left click | open the zoom window on the selected interval (the two points can be on different rows) |
 | Right click / `Esc` | cancel the first click |
-| Mouse wheel on the map | change the map zoom |
+| Mouse wheel on the map | change the map zoom (from the whole world to street level) |
 
 The line below the channel name shows the connection state and the **latency** of the
 latest sample (green < 30 s, orange < 5 min, red otherwise), `sensitivity unknown` when
 the instrument response was not found, and `ALARM hh:mm:ss` for one minute after an
 STA/LTA alarm. The area name (`--area`) is shown in the window title. The
 synchronization state is written to the log (`-v`).
+
+While the STA/LTA alarm is enabled, a **bell** at the top right shows its state: grey when
+armed, red and blinking while STA/LTA is above the threshold (a chirp sounds every second
+meanwhile).
 
 ### Zoom window
 
