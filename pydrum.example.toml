@@ -22,18 +22,30 @@ area    = "GEOFON – Ruedersdorf"
 # --- Helicorder -----------------------------------------------------------------
 rows    = 48                     # X: number of traces
 minutes = 30                     # Y: minutes per trace
-scale   = 1e-3                   # signal units -> trace spacing (tune for the station)
-clip    = 1.5                    # clip in multiples of the spacing (0 = none)
+scale   = 20                     # µm/s of ground velocity per cm on the screen
+clip    = "off"                  # "on": seismograms never invade the adjacent rows
 filter  = "bp:5:20"              # bp:f1:f2, hp:f, lp:f, or "none"
+spectrogram = "off"              # "on": a spectrogram in each row instead of the trace
+spec_wlen   = 5                  # s, window length of the row spectrograms
 colors  = "#000000,#c62828,#1565c0,#2e7d32"
+# sensitivity = 5.88e8           # counts per m/s, only if the metadata cannot be found
+
+# --- STA/LTA alarm --------------------------------------------------------------
+alarm   = "off"                  # "on": chirp when STA/LTA exceeds the threshold
+sta_len = 1                      # s
+lta_len = 30                     # s
+sta_lta = 3                      # threshold
 
 # --- Map ------------------------------------------------------------------------
-lat = 52.4759
-lon = 13.7800
-# fdsn = "GFZ"                   # alternative to lat/lon: look up the coordinates
+# Coordinates (and the instrument sensitivity) are looked up automatically from
+# the data centre of the SeedLink server; set them here only to override.
+# lat = 52.4759
+# lon = 13.7800
+# fdsn = "GFZ"                   # FDSN service to query first
 map_zoom = 7
 
 # --- UDP synchronization --------------------------------------------------------
+sync      = "off"                # "on": follow the zoom windows of the other pyDrum instances
 udp_port  = 18555
 broadcast = "auto"               # or e.g. "192.168.1.255" (several, comma separated),
                                  # or "none" to neither send nor receive sync messages

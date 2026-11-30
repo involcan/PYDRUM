@@ -5,7 +5,8 @@ It reads one channel from a **SeedLink** server and draws it as a stack of horiz
 traces, like a paper drum recorder. Click two points on the drum to open a zoom window,
 switch it to a spectrogram, and zoom further. Every pyDrum on the local network follows
 the same zoom window, so all monitors in a monitoring room show the same time interval,
-each on its own channel.
+each on its own channel. Run without arguments, it opens in interactive mode: choose the
+server and the channel from a panel.
 
 pyDrum is inspired by **WinDrum** (F. Giudicepietro, *WinDrum: a program for the continuous
 seismic monitoring*, Osservatorio Vesuviano, Open File Report n. 5, 2000), and it is styled
@@ -21,12 +22,15 @@ after the `scheli` module of SeisComP.
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [Interactive mode](#interactive-mode)
 - [Using the interface](#using-the-interface)
 - [Configuration](#configuration)
 - [Command-line reference](#command-line-reference)
 - [Synchronization between instances](#synchronization-between-instances)
 - [Amplitude scale and filtering](#amplitude-scale-and-filtering)
-- [Station map](#station-map)
+- [Spectrogram drum](#spectrogram-drum)
+- [STA/LTA alarm](#stalta-alarm)
+- [Station metadata and map](#station-metadata-and-map)
 - [Testing without a seismic network](#testing-without-a-seismic-network)
 - [Finding stations](#finding-stations)
 - [Troubleshooting](#troubleshooting)
@@ -39,9 +43,16 @@ after the `scheli` module of SeisComP.
 - **Real-time SeedLink acquisition** (ObsPy). At startup pyDrum recovers the past hours
   with the SeedLink `TIME` command, so the drum starts full. If the connection drops,
   it reconnects automatically and requests only the missing data.
+- **Interactive mode.** Started without a stream (or with `--interactive`): choose the
+  SeedLink server from a list, then the channel with four selectors (NET, STA, LOC, CHA)
+  filled from the server, and change filter, scale, display mode, clipping and alarm
+  while the drum runs.
 - **X traces × Y minutes** (both set at startup). Traces are aligned to round times
-  (60-minute traces start on the hour). Amplitudes use a fixed scale factor, colors
-  alternate between traces, and clipping is optional.
+  (60-minute traces start on the hour). Amplitudes use a **physical scale**, µm/s of
+  ground velocity per centimetre of screen, from the instrument sensitivity. Colors
+  alternate between traces; optional clipping keeps each trace inside its row.
+- **Spectrogram drum.** Optionally each row shows a spectrogram instead of the trace.
+- **STA/LTA alarm.** Optional real-time STA/LTA with an audible chirp above a threshold.
 - **Time axes.** The left axis shows the start time of each trace as `HH:MM`, or
   `DD  HH:MM` when the day changes (UTC). The bottom axis shows minutes from the start
   of the trace. A cursor marks the current time.
@@ -52,20 +63,27 @@ after the `scheli` module of SeisComP.
 - **Nested zoom.** Two more clicks inside the zoom window narrow the interval further;
   **◀ Back** returns to the previous level.
 - **Real-time filter.** Band-pass, high-pass or low-pass Butterworth filter, set at
-  startup (`--filter`) and applied to the incoming data in streaming.
+  startup (`--filter`) or from the interactive panel, applied to the incoming data in
+  streaming.
 - **Network synchronization** over UDP broadcast. Opening, nested zoom and back, mode
-  changes and closing are replicated on every pyDrum in the same group. The protocol is
+  changes and closing are replicated on every pyDrum in the same group (off by default:
+  enable it with `--sync on` or the **Sync** switch). The protocol is
   state-based and keeps working when packets are lost (see
   [Synchronization](#synchronization-between-instances)).
 - **Compact header.** Only the channel name, in a font that scales with the window, with
   the connection status and data latency right below it. An OpenStreetMap **mini-map**
-  with the station is shown on the left only when the coordinates are given.
+  with the station is shown on the left; the coordinates are found automatically.
 - **Resizable windows.** Content adapts to the window size, down to very small windows:
   the map shrinks with the window and is hidden when there is not enough room.
 
-| Zoom window: seismogram | Zoom window: spectrogram |
-|---|---|
-| ![Zoom](docs/zoom.png) | ![Spectrogram](docs/spectrogram.png) |
+Zoom window, seismogram and spectrogram:
+
+![Zoom](docs/zoom.png)
+![Spectrogram](docs/spectrogram.png)
+
+Spectrogram drum:
+
+![Spectrogram drum](docs/drum_spectrogram.png)
 
 ---
 
@@ -105,16 +123,23 @@ recommended.
 ## Quick start
 
 ```bash
-# A public station: GEOFON (GFZ Potsdam, EIDA)
-pydrum -s geofon.gfz.de:18000 -S GE.RUE..HHZ -X 48 -Y 30 --scale 1e-3 \
-       --area "GEOFON – Ruedersdorf" --lat 52.4759 --lon 13.78
+# Interactive mode: choose server and channel from the panel
+pydrum
+
+# A public station: GEOFON (GFZ Potsdam, EIDA); coordinates and sensitivity are found
+# automatically
+pydrum -s geofon.gfz.de:18000 -S GE.RUE..HHZ -X 48 -Y 30 --scale 20 \
+       --area "GEOFON – Ruedersdorf"
+
+# The same as spectrograms, with the STA/LTA alarm
+pydrum -s geofon.gfz.de:18000 -S GE.RUE..HHZ --spectrogram on --alarm on
 
 # The same, from the example configuration file
 pydrum -c pydrum.example.toml
 
 # A public station: EarthScope (formerly IRIS)
 pydrum -s rtserve.earthscope.org:18000 -S IU.ANMO.00.BHZ --filter bp:0.5:5 \
-       --area "EarthScope – Albuquerque" --lat 34.9459 --lon -106.4572
+       --area "EarthScope – Albuquerque"
 
 # Synthetic data, no server needed
 pydrum --demo -S XX.DEMO..HHZ --area Demo
@@ -123,14 +148,45 @@ pydrum --demo -S XX.DEMO..HHZ --area Demo
 The stream is given as `NET.STA.LOC.CHA`. An empty location code is written with two
 consecutive dots (`IV.TDG..HHZ`) or as `--` (`IV.TDG.--.HHZ`).
 
-**Monitoring room.** Run one pyDrum per channel. Instances on the same machine and on
-other machines of the local network synchronize automatically:
+**Monitoring room.** Run one pyDrum per channel with `--sync on` (or `sync = "on"` in the
+configuration file). Instances on the same machine and on other machines of the local
+network then follow each other's zoom windows:
 
 ```bash
-pydrum -c room.toml -S IV.TDG..HHZ &
-pydrum -c room.toml -S IV.OVO..HHZ &
-pydrum -c room.toml -S IV.CPV..EHZ &
+pydrum -c room.toml --sync on -S IV.TDG..HHZ &
+pydrum -c room.toml --sync on -S IV.OVO..HHZ &
+pydrum -c room.toml --sync on -S IV.CPV..EHZ &
 ```
+
+---
+
+## Interactive mode
+
+pyDrum starts in interactive mode when no stream is given (for example `pydrum` with no
+arguments) or with `--interactive`. Options given on the command line or in the
+configuration file are used as initial values of the panel.
+
+![Interactive mode](docs/interactive.png)
+
+| Control | Effect |
+|---|---|
+| **Server** | SeedLink server, from `servers.txt` (or `--servers FILE`, one `host:port` per line). **+** adds a server by hand (`host:port`, port 18000 by default); it is remembered in `~/.config/pydrum/servers.txt` and offered in the next sessions. An address can also be typed in the box (this session only). `demo` gives synthetic data. Choosing a server loads its stream list (↻ reloads it) |
+| **NET / STA / LOC / CHA** | the channel, from the streams offered by the server (each list depends on the previous one; values can also be typed) |
+| **Connect** | start the drum on the selected channel; another channel can be chosen at any time |
+| **Filter Hz** | lower and upper corner frequency; `-1` = not set. Both `-1`: no filter; lower `-1`: low-pass; upper `-1`: high-pass; both set: band-pass |
+| **Scale** | µm/s per cm (default 20) |
+| **Rows × min** | number of rows and minutes per row (integers). The data already received are kept; a longer drum asks the server again for the older data |
+| **Spectrogram** | spectrogram rows instead of seismograms |
+| **Clip** | keep each seismogram inside its row |
+| **Sync** | send and receive the zoom commands of the other pyDrum instances (UDP broadcast); off = this instance works on its own |
+| **Alarm**, **STA s**, **LTA s**, **STA/LTA** | STA/LTA alarm on/off, window lengths and threshold; `now` shows the current STA/LTA value |
+
+Changes to filter, scale, mode, clipping and alarm apply immediately. The ⚙ button at the
+top right hides the panel. In narrow windows the panel wraps onto more lines.
+
+The server list shipped with pyDrum is `pydrum/servers.txt`; the servers added with **+**
+are in `~/.config/pydrum/servers.txt` (delete a line there to forget a server). In both
+files lines starting with `#` are ignored, and a missing port means 18000.
 
 ---
 
@@ -145,8 +201,10 @@ pydrum -c room.toml -S IV.CPV..EHZ &
 | Mouse wheel on the map | change the map zoom |
 
 The line below the channel name shows the connection state and the **latency** of the
-latest sample (green < 30 s, orange < 5 min, red otherwise). The area name (`--area`) is
-shown in the window title. The synchronization state is written to the log (`-v`).
+latest sample (green < 30 s, orange < 5 min, red otherwise), `sensitivity unknown` when
+the instrument response was not found, and `ALARM hh:mm:ss` for one minute after an
+STA/LTA alarm. The area name (`--area`) is shown in the window title. The
+synchronization state is written to the log (`-v`).
 
 ### Zoom window
 
@@ -162,6 +220,11 @@ The header shows the interval (UTC), its length and the zoom level. The second r
 the peak amplitude, the sampling rate and the active filter. The seismogram is
 normalized to its peak. If the interval reaches the present, the window keeps updating
 until the data are complete.
+
+A new zoom window has the width of the main window and a height of about one fifth of
+it (aspect ratio about 1:5). It is placed over the top of the drum, so the channel name
+stays visible. Zooming while the drum shows spectrograms opens the zoom directly as a
+spectrogram; it can still be switched to the seismogram.
 
 Only one zoom window per pyDrum is open at a time. Opening a new interval, locally or
 from the network, replaces the current window and keeps its position and size.
@@ -200,15 +263,26 @@ area    = "GEOFON – Ruedersdorf"
 # --- Helicorder -----------------------------------------------------------------
 rows    = 48                     # X: number of traces
 minutes = 30                     # Y: minutes per trace
-scale   = 1e-3                   # signal units -> trace spacing (tune for the station)
-clip    = 1.5                    # clip in multiples of the spacing (0 = none)
+scale   = 20                     # µm/s of ground velocity per cm on the screen
+clip    = "off"                  # "on": seismograms never invade the adjacent rows
 filter  = "bp:5:20"              # bp:f1:f2, hp:f, lp:f, or "none"
+spectrogram = "off"              # "on": a spectrogram in each row instead of the trace
+spec_wlen   = 5                  # s, window length of the row spectrograms
 colors  = "#000000,#c62828,#1565c0,#2e7d32"
+# sensitivity = 5.88e8           # counts per m/s, only if the metadata cannot be found
+
+# --- STA/LTA alarm --------------------------------------------------------------
+alarm   = "off"                  # "on": chirp when STA/LTA exceeds the threshold
+sta_len = 1                      # s
+lta_len = 30                     # s
+sta_lta = 3                      # threshold
 
 # --- Map ------------------------------------------------------------------------
-lat = 52.4759
-lon = 13.7800
-# fdsn = "GFZ"                   # alternative to lat/lon: look up the coordinates
+# Coordinates (and the instrument sensitivity) are looked up automatically from
+# the data centre of the SeedLink server; set them here only to override.
+# lat = 52.4759
+# lon = 13.7800
+# fdsn = "GFZ"                   # FDSN service to query first
 map_zoom = 7
 
 # --- UDP synchronization --------------------------------------------------------
@@ -240,8 +314,10 @@ room with many channels, a local SeedLink server (e.g. SeisComP `seedlink`) is b
 | Option | Default | Description |
 |---|---|---|
 | `-c`, `--config FILE` | | TOML configuration file |
+| `-i`, `--interactive` | off | interactive mode (also when no stream is given) |
+| `--servers FILE` | `pydrum/servers.txt` | SeedLink servers offered in interactive mode |
 | `-s`, `--server HOST[:PORT]` | | SeedLink server (port 18000 if omitted) |
-| `-S`, `--stream NET.STA.LOC.CHA` | | channel to display (required) |
+| `-S`, `--stream NET.STA.LOC.CHA` | | channel to display (without it: interactive mode) |
 | `--no-backfill` | off | do not request past data at startup |
 | `--demo` | off | use the synthetic generator instead of SeedLink |
 
@@ -249,22 +325,34 @@ room with many channels, a local SeedLink server (e.g. SeisComP `seedlink`) is b
 
 | Option | Default | Description |
 |---|---|---|
-| `-X`, `--rows N` | 24 | number of traces |
-| `-Y`, `--minutes M` | 60 | length of each trace in minutes |
-| `--scale F` | 1e-4 | amplitude factor: signal units → trace spacing |
-| `--clip C` | 1.5 | clip in multiples of the trace spacing (0 = no clipping) |
+| `-X`, `--rows N` | 24 | number of traces (rounded to an integer) |
+| `-Y`, `--minutes M` | 60 | length of each trace in minutes (rounded to an integer) |
+| `--scale S` | 20 | µm/s of ground velocity per cm on the screen |
+| `--sensitivity C` | from metadata | instrument sensitivity, counts per m/s |
+| `--clip on\|off` | off | keep each seismogram inside its row |
 | `--filter SPEC` | `bp:5:20` | filter: `bp:f1:f2`, `hp:f`, `lp:f`, `none` |
+| `--spectrogram on\|off` | off | a spectrogram in each row instead of the seismogram |
+| `--spec-wlen S` | 5 | window length of the row spectrograms, s |
 | `--colors LIST` | black, red, blue, green | alternating trace colors |
 | `--grid-minutes M` | auto | spacing of the vertical grid lines |
+
+### STA/LTA alarm
+
+| Option | Default | Description |
+|---|---|---|
+| `--alarm on\|off` | off | real-time STA/LTA with a chirp above the threshold |
+| `--sta-len S` | 1 | STA window, s |
+| `--lta-len S` | 30 | LTA window, s |
+| `--sta-lta R` | 3 | STA/LTA threshold |
 
 ### Header and map
 
 | Option | Default | Description |
 |---|---|---|
 | `--area TEXT` | | area name shown in the window title |
-| `--lat`, `--lon` | | station coordinates for the map |
-| `--fdsn SERVICE` | | FDSN service (name or URL) to look up the coordinates |
-| `--map-zoom Z` | 8 | initial map zoom level |
+| `--lat`, `--lon` | found automatically | station coordinates for the map |
+| `--fdsn SERVICE`, `--metadata` | server's data centre | metadata service to query first: FDSN name or URL, or `arclink:host:port` |
+| `--map-zoom Z` | 8 | initial map zoom level, 0 (whole world) to 18 |
 | `--tile-url URL` | OpenStreetMap | tile server template `…/{z}/{x}/{y}.png` |
 | `--no-map` | off | hide the map |
 
@@ -272,17 +360,22 @@ room with many channels, a local SeedLink server (e.g. SeisComP `seedlink`) is b
 
 | Option | Default | Description |
 |---|---|---|
+| `--sync on\|off` | off | send and receive the zoom commands of the other instances |
 | `--udp-port P` | 18555 | UDP port shared by all instances |
 | `--broadcast ADDR` | `auto` | `auto`, comma-separated broadcast addresses, or `none` |
 | `--group NAME` | `pydrum` | only instances in the same group synchronize |
 | `--sync-interval S` | 2 | state retransmission period while a zoom window is open |
 | `--close-repeat S` | 10 | how long the close message is retransmitted |
-| `--no-sync` | off | disable synchronization (same as `--broadcast none`) |
+| `--no-sync` | | disable synchronization (same as `--sync off`, the default) |
 | `-v`, `--verbose` | off | verbose logging, including every UDP message |
 
 ---
 
 ## Synchronization between instances
+
+Synchronization is **off by default**: each pyDrum works on its own. Enable it with
+`--sync on`, `sync = "on"` in the configuration file, or the **Sync** switch of the
+interactive panel.
 
 ### Protocol
 
@@ -337,16 +430,24 @@ to each instance and is not synchronized.
 
 ## Amplitude scale and filtering
 
-The displayed trace is
+The scale is physical: `--scale` (or the **Scale** field) is the ground velocity, in µm/s,
+that moves a trace by **one centimetre on the screen**. The default is 20 µm/s per cm.
+pyDrum converts counts to velocity with the instrument sensitivity (counts per m/s) of
+the station metadata (see [Station metadata and map](#station-metadata-and-map)), and
+centimetres to pixels with the physical size of the screen reported by the system:
 
 ```
-y = row_index − scale · (x − median(x_row))
+displacement [cm] = (x − median(x_row)) / sensitivity · 10⁶ / scale
 ```
 
-so `--scale` converts signal units (counts, or the units of the stream) into trace
-spacings. With `--scale 1e-4`, a signal of 10 000 counts moves the trace by one spacing.
-The median of each trace is removed (DC removal). `--clip` limits the excursion of each
-trace to that many spacings, so large events do not cover the whole drum.
+The median of each trace is removed (DC removal). If the screen does not report its size,
+96 dpi is assumed. If the sensitivity cannot be found, pyDrum assumes 10⁹ counts per m/s
+and shows `sensitivity unknown` in the status line; give the right value with
+`--sensitivity`. For accelerometers the metadata are in m/s², and the scale is then in
+µm/s² per cm (a warning is logged).
+
+With `--clip on` (or the **Clip** switch) each trace is cut at half the row spacing, so
+large events never cover the adjacent rows. By default there is no clipping.
 
 For drawing speed, each trace is reduced to a min/max envelope of 3000 bins, as in
 WinDrum. The zoom window always uses the full-resolution samples.
@@ -361,18 +462,80 @@ state between packets. The default is a **5–20 Hz band-pass**. The available f
 | `lp:f` | low-pass below f Hz |
 | `none` | no filter |
 
-The filter is fixed for the whole session. A filter that cannot be applied to the
-channel (e.g. a band above its Nyquist frequency) is disabled and the reason is logged.
+In interactive mode the filter is changed from the panel, and the whole drum is
+re-filtered at once. A filter that cannot be applied to the channel (e.g. a band above
+its Nyquist frequency) is rejected or disabled, and the reason is shown or logged.
 
 ---
 
-## Station map
+## Spectrogram drum
 
-The map in the top-left corner shows the station on OpenStreetMap tiles. It appears only
-when the coordinates are given, with `--lat/--lon` or by looking them up from an FDSN
-station service (`--fdsn INGV`, `--fdsn IRIS`, or a full URL); `--no-map` hides it anyway. Tiles are cached in `~/.cache/pydrum/tiles`, so the map keeps working
-offline once the area has been viewed. Without network access and without cached tiles,
-the map shows only the station marker and its coordinates.
+With `--spectrogram on` (or the **Spectrogram** switch) each row shows the spectrogram
+of its data instead of the seismogram: time along the row, frequency increasing upwards
+within the row, power in dB with the *viridis* colour map. The colour scale is common to
+all rows, so rows can be compared.
+
+- The window length is `--spec-wlen` (default 5 s), with 50 % overlap and a Hann taper.
+- The frequency range of the rows is the filter band: from the lower corner (or 0 Hz)
+  to the upper corner (or the Nyquist frequency). The hint line at the bottom shows it.
+- The spectrogram is computed from the unfiltered data; the current row is updated
+  every 2 s.
+- Gaps are left blank.
+
+Zooming from the spectrogram drum opens the zoom window as a spectrogram.
+
+---
+
+## STA/LTA alarm
+
+With `--alarm on` (or the **Alarm** switch) pyDrum runs a recursive STA/LTA on the
+incoming data and plays a short chirp **every second while the ratio is above the
+threshold**; it stops as soon as the ratio falls below it. The
+defaults are STA 1 s, LTA 30 s and threshold 3 (`--sta-len`, `--lta-len`, `--sta-lta`, or
+the boxes of the panel).
+
+- The STA/LTA uses the drum filter. Without a filter, or with a low-pass, a 0.5 Hz
+  high-pass is added, because the STA/LTA needs a zero-mean signal.
+- While the alarm is enabled, a **bell** is shown at the top right: grey when armed, red
+  and blinking while STA/LTA is above the threshold. Its tooltip shows the STA/LTA
+  parameters and the time of the last alarm.
+- An alarm marks the drum with a red triangle at the trigger time, and the status line
+  shows `ALARM hh:mm:ss` for one minute. Two trigger marks are at least 5 s apart.
+- Past data received at startup are only used to warm up the LTA: they never sound an
+  alarm. After a gap or a change of parameters the LTA is warmed up again.
+- The chirp is played with the system audio player (`afplay` on macOS; `pw-play`,
+  `paplay` or `aplay` on Linux; the built-in player on Windows). Without one, the system
+  beep is used.
+
+---
+
+## Station metadata and map
+
+The coordinates for the map and the instrument sensitivity for the amplitude scale are
+found automatically when they are not given:
+
+1. pyDrum reads the station list of the SeedLink server (`INFO STATIONS`) and uses its
+   coordinates if the server provides them. Most SeedLink servers do not, because the
+   protocol does not carry them.
+2. If not, it asks the **ArcLink** server of the same host (SeisComP, port 18001), which
+   also gives the gain of the channel.
+3. Then it queries the FDSN station service of the data centre that runs the SeedLink
+   server (GEOFON → GFZ, ORFEUS → ODC, RESIF, BGR, EarthScope, …; Raspberry Shake for the
+   `AM` network), then the EIDA federator and EarthScope, until one of them knows the
+   channel.
+
+`--fdsn SERVICE` (or `--metadata`) is queried before steps 2–3; it accepts an FDSN name
+or URL, or `arclink:host:port`. The ArcLink port and the table of known data centres are
+`ARCLINK_PORT` and `FDSN_BY_HOST` in `pydrum/stationinfo.py`.
+
+`--lat/--lon` override the coordinates, and `--sensitivity` the sensitivity. The
+lookup runs in the background; the log shows where the metadata came from.
+
+The map in the top-left corner shows the station on OpenStreetMap tiles. It appears as
+soon as the coordinates are known; `--no-map` hides it. Tiles are cached in
+`~/.cache/pydrum/tiles`, so the map keeps working offline once the area has been viewed.
+Without network access and without cached tiles, the map shows only the station marker
+and its coordinates.
 
 To use a different tile server, set `--tile-url` (e.g. a local tile server). Please
 respect the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
@@ -438,7 +601,10 @@ falls back to the station list and cannot show the last-data time.
 | `pip install -e .` says "does not appear to be a Python project" | run it in the folder that contains `pyproject.toml` |
 | status stays on "connecting…" | server address and port; firewall towards the SeedLink server |
 | connected but no traces | the stream exists on the server (`slinktool -Q host:port`); location code (`..` for empty) |
-| traces flat or out of scale | adjust `--scale`; check the active filter |
+| traces flat or out of scale | adjust `--scale`; check the active filter; if the status shows `sensitivity unknown`, give `--sensitivity` or `--fdsn` |
+| no map | the coordinates were not found: give `--lat/--lon` or `--fdsn`; check the log. For ArcLink, the port (e.g. 18001) must be reachable from your computer |
+| no sound on alarm | install an audio player (`pw-play`, `paplay` or `aplay` on Linux) |
+| interactive mode: empty NET/STA lists | the server refuses `INFO` requests: type the channel by hand |
 | other pyDrum instances do not follow | same `--group` and `--udp-port`; incoming UDP allowed by the firewall; same subnet; run with `-v` to see the messages received and discarded |
 | map shows "map offline" | no access to the tile server and no cached tiles |
 | zoom shows "data not available" | the interval is outside the drum, or the data have not arrived yet |
@@ -459,16 +625,22 @@ pydrum/
 └── pydrum/
     ├── __main__.py        entry point (python -m pydrum)
     ├── app.py             main window, compact header, update loop, sync handling
-    ├── helicorder.py      drum widget (pyqtgraph), time axes, two-click selection
+    ├── panel.py           control panel of the interactive mode
+    ├── helicorder.py      drum widget (pyqtgraph): physical scale, clipping,
+    │                      spectrogram rows, time axes, two-click selection
     ├── zoom.py            zoom window: seismogram / spectrogram, nested zoom
     ├── buffer.py          time-aligned circular buffer, min/max envelope, streaming filter
     ├── sources.py         SeedLink client thread and demo source
+    ├── stationinfo.py     server stream list, coordinates and sensitivity (SeedLink + FDSN)
+    ├── alarm.py           streaming STA/LTA and chirp sound
+    ├── servers.txt        SeedLink servers offered in interactive mode
     ├── sync.py            state-based UDP broadcast synchronization
     ├── mapwidget.py       tile mini-map
-    ├── widgets.py         shrinkable label with text elision
+    ├── widgets.py         shrinkable label with text elision, alarm bell
     └── config.py          command-line options and TOML file
 ```
 
 Data flow: the source thread puts packets on a queue. Twice a second the GUI takes them
-from the queue, filters them and inserts them into the circular buffer, then redraws
-only the traces that changed. Zoom windows read directly from the buffer.
+from the queue, filters them, feeds the STA/LTA and inserts them into the circular
+buffer, then redraws only the traces that changed. Zoom windows read directly from the
+buffer. Stream lists and station metadata are fetched in background threads.
