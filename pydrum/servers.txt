@@ -1,0 +1,6 @@
+rtserve.earthscope.org:18000
+eida.orfeus-eu.org:18000
+geofon.gfz.de:18000
+rtserve.resif.fr:18000
+eida.bgr.de:18000
+seedlink.geoshake.org:18000

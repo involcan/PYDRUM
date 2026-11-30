@@ -17,6 +17,7 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 from PySide6.QtWidgets import QWidget
 
 TILE = 256
+MIN_ZOOM, MAX_ZOOM = 0, 18      # 0 = the whole world in one 256-pixel tile
 USER_AGENT = b"pyDrum/0.1 (seismic helicorder)"
 
 
@@ -32,7 +33,8 @@ class StationMap(QWidget):
     def __init__(self, tile_url: str, zoom: int = 8, label: str = "", parent=None):
         super().__init__(parent)
         self.tile_url = tile_url
-        self.zoom = max(1, min(zoom, 17))
+        self.zoom = max(MIN_ZOOM, min(zoom, MAX_ZOOM))
+        self._wheel = 0
         self.label = label
         self.lat: float | None = None
         self.lon: float | None = None
@@ -89,9 +91,16 @@ class StationMap(QWidget):
 
     # -------------------------------------------------------------- drawing
     def wheelEvent(self, ev) -> None:
-        step = 1 if ev.angleDelta().y() > 0 else -1
-        self.zoom = max(2, min(self.zoom + step, 17))
-        self.update()
+        # one zoom level per wheel notch (120 units); trackpads send many small steps
+        self._wheel += ev.angleDelta().y()
+        steps = int(self._wheel / 120)
+        if steps:
+            self._wheel -= steps * 120
+            self.zoom = max(MIN_ZOOM, min(self.zoom + steps, MAX_ZOOM))
+            if self.zoom in (MIN_ZOOM, MAX_ZOOM):
+                self._wheel = 0                    # do not store scrolling past the limit
+            self.update()
+        ev.accept()
 
     def paintEvent(self, ev) -> None:
         p = QPainter(self)

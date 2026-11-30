@@ -108,6 +108,7 @@ class DemoSource(Source):
     """
 
     FS = 100.0
+    SENSITIVITY = 1.0e9      # counts per m/s assumed for the synthetic signal
 
     def __init__(self, stream: StreamId, backfill_sec: float | None):
         super().__init__(stream)

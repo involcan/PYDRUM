@@ -119,6 +119,16 @@ class UdpSync(QObject):
         self._hb.timeout.connect(self._heartbeat)
 
     # --------------------------------------------------------------- version
+    def close(self) -> None:
+        """Stop sending and receiving (the socket is released)."""
+        self._hb.stop()
+        self.owner = False
+        try:
+            self.sock.readyRead.disconnect(self._read)
+        except (RuntimeError, TypeError):
+            pass
+        self.sock.close()
+
     def _next_version(self) -> int:
         return max(int(time.time() * 1000), self.ver[0] + 1)
 
