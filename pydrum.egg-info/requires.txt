@@ -1,5 +1,0 @@
-obspy>=1.4
-numpy
-scipy
-pyqtgraph>=0.13
-PySide6>=6.5
