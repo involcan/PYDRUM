@@ -1,24 +1,32 @@
 """Small tile map (OpenStreetMap) showing the station position.
 
-Tiles are downloaded asynchronously and cached on disk
-(~/.cache/pydrum/tiles). Without network access the map shows only the
+Tiles are downloaded in background threads and cached on disk
+(~/.cache/pydrum/tiles). The download uses Python (requests) and not Qt: the Qt
+binaries need OpenSSL 3, which may be missing on older Linux systems. Without network access the map shows only the
 coordinates. The mouse wheel changes the zoom level.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
+import queue
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QUrl
+import requests
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import QWidget
+
+log = logging.getLogger(__name__)
 
 TILE = 256
 MIN_ZOOM, MAX_ZOOM = 0, 18      # 0 = the whole world in one 256-pixel tile
-USER_AGENT = b"pyDrum/0.1 (seismic helicorder)"
+USER_AGENT = "pyDrum/0.1 (seismic helicorder; +https://github.com/involcan/PYDRUM)"
+TIMEOUT = 15                    # s, for each tile request
+DOWNLOAD_THREADS = 2            # the OpenStreetMap policy asks for few connections
 
 
 def lonlat_to_tile(lon: float, lat: float, z: int) -> tuple[float, float]:
@@ -30,6 +38,9 @@ def lonlat_to_tile(lon: float, lat: float, z: int) -> tuple[float, float]:
 
 
 class StationMap(QWidget):
+    # key, image bytes (None on failure), error text: emitted by the download threads
+    _downloaded = Signal(object, object, str)
+
     def __init__(self, tile_url: str, zoom: int = 8, label: str = "", parent=None):
         super().__init__(parent)
         self.tile_url = tile_url
@@ -43,7 +54,10 @@ class StationMap(QWidget):
         self._failed: set[tuple[int, int, int]] = set()
         self._cache = Path.home() / ".cache" / "pydrum" / "tiles" / \
             hashlib.md5(tile_url.encode()).hexdigest()[:10]
-        self._nam = QNetworkAccessManager(self)
+        self._queue: queue.Queue = queue.Queue()
+        self._workers_started = False
+        self._error_logged = False
+        self._downloaded.connect(self._done)       # queued: runs in the GUI thread
         self.setMinimumSize(60, 40)
         self.setToolTip("Station position (mouse wheel: zoom)")
 
@@ -64,30 +78,53 @@ class StationMap(QWidget):
                 return pm
         if key not in self._pending and key not in self._failed:
             self._pending.add(key)
-            url = self.tile_url.format(z=z, x=x, y=y)
-            req = QNetworkRequest(QUrl(url))
-            req.setRawHeader(b"User-Agent", USER_AGENT)
-            reply = self._nam.get(req)
-            reply.finished.connect(lambda r=reply, k=key, p=path: self._done(r, k, p))
+            self._start_workers()
+            self._queue.put((key, self.tile_url.format(z=z, x=x, y=y)))
         return None
 
-    def _done(self, reply: QNetworkReply, key, path: Path) -> None:
+    def _start_workers(self) -> None:
+        if self._workers_started:
+            return
+        self._workers_started = True
+        for _ in range(DOWNLOAD_THREADS):
+            # daemon: a slow download never delays the exit of pyDrum
+            threading.Thread(target=self._worker, daemon=True).start()
+
+    def _worker(self) -> None:
+        """Download thread: no Qt drawing objects are touched here."""
+        while True:
+            key, url = self._queue.get()
+            data, error = None, ""
+            try:
+                r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT)
+                r.raise_for_status()
+                data = r.content
+            except (requests.RequestException, ValueError) as e:
+                error = str(e)
+            try:
+                self._downloaded.emit(key, data, error)
+            except RuntimeError:                   # the window has been closed
+                return
+
+    def _done(self, key, data, error: str) -> None:
         self._pending.discard(key)
-        if reply.error() == QNetworkReply.NetworkError.NoError:
-            data = bytes(reply.readAll())
-            pm = QPixmap()
-            if pm.loadFromData(data):
-                self._tiles[key] = pm
-                try:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(data)
-                except OSError:
-                    pass
-                self.update()
+        pm = QPixmap()
+        if data is not None and pm.loadFromData(data):
+            self._tiles[key] = pm
+            z, x, y = key
+            path = self._cache / str(z) / str(x) / f"{y}.png"
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            except OSError:
+                pass
         else:
             self._failed.add(key)
-            self.update()
-        reply.deleteLater()
+            if not self._error_logged:             # once, not for every tile
+                self._error_logged = True
+                log.warning("Map: cannot download the tiles: %s",
+                            error or "the server did not return an image")
+        self.update()
 
     # -------------------------------------------------------------- drawing
     def wheelEvent(self, ev) -> None:
