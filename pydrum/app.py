@@ -10,9 +10,9 @@ import time
 
 import pyqtgraph as pg
 from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMainWindow, QSizePolicy,
-                               QToolButton, QVBoxLayout, QWidget)
+                               QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from . import __version__
 from .alarm import Chirp, StaLta
@@ -632,6 +632,35 @@ class MainWindow(QMainWindow):
         super().closeEvent(ev)
 
 
+def _use_light_theme(app: QApplication) -> None:
+    """Light colors everywhere, whatever the desktop theme is.
+
+    The drum and the control panel have a fixed light background: with a dark desktop
+    theme the texts drawn by Qt would be white on it."""
+    hints = app.styleHints()
+    if hasattr(hints, "setColorScheme"):            # Qt >= 6.8
+        hints.setColorScheme(Qt.ColorScheme.Light)
+    if sys.platform == "darwin":                    # the native macOS style needs no palette
+        return
+    role, group = QPalette.ColorRole, QPalette.ColorGroup
+    pal = QPalette()
+    for r, color in ((role.Window, "#efefef"), (role.WindowText, "#000000"),
+                     (role.Base, "#ffffff"), (role.AlternateBase, "#f7f7f7"),
+                     (role.Text, "#000000"), (role.PlaceholderText, "#808080"),
+                     (role.Button, "#efefef"), (role.ButtonText, "#000000"),
+                     (role.BrightText, "#ffffff"), (role.Light, "#ffffff"),
+                     (role.Midlight, "#cacaca"), (role.Mid, "#b8b8b8"),
+                     (role.Dark, "#9f9f9f"), (role.Shadow, "#767676"),
+                     (role.ToolTipBase, "#ffffdc"), (role.ToolTipText, "#000000"),
+                     (role.Highlight, "#308cc6"), (role.HighlightedText, "#ffffff"),
+                     (role.Link, "#0000ff"), (role.LinkVisited, "#800080")):
+        pal.setColor(r, QColor(color))
+    for r in (role.WindowText, role.Text, role.ButtonText):
+        pal.setColor(group.Disabled, r, QColor("#a0a0a0"))
+    app.setPalette(pal)
+    QToolTip.setPalette(pal)
+
+
 def main(argv=None) -> None:
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO,
@@ -642,6 +671,7 @@ def main(argv=None) -> None:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("pyDrum")
     app.setApplicationVersion(__version__)
+    _use_light_theme(app)
     win = MainWindow(args)
     win.show()
     sys.exit(app.exec())
